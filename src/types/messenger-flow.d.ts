@@ -31,10 +31,12 @@ declare module 'messenger-flow' {
   }
 
   interface MessageEvent {
+    timestamp?: number;
     sender: {
       id: string;
     };
     message?: {
+      mid?: string;
       text?: string;
       is_echo?: boolean;
       attachments?: MessageAttachment[];

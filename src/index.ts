@@ -15,6 +15,11 @@ type ConversationMessage = {
 };
 
 const conversations = new Map<string, ConversationMessage[]>();
+const processedMessageIds = new Set<string>();
+
+const MAX_PROCESSED_MESSAGE_IDS = 2000;
+const STARTUP_REPLAY_GRACE_MS = 5000;
+const processStartedAt = Date.now();
 
 const SYSTEM_PROMPT = `
 Te egy Messenger chatbot vagy.
@@ -93,6 +98,20 @@ const normalizeImageGenerationPrompt = (text: string): string => {
   return normalized.length > 0 ? normalized : normalizeForIntent(withoutSlashCommand);
 };
 
+const rememberMessageId = (messageId: string): void => {
+  processedMessageIds.add(messageId);
+
+  if (processedMessageIds.size <= MAX_PROCESSED_MESSAGE_IDS) {
+    return;
+  }
+
+  const oldestMessageId = processedMessageIds.values().next().value;
+
+  if (oldestMessageId) {
+    processedMessageIds.delete(oldestMessageId);
+  }
+};
+
 async function main(): Promise<void> {
   const bot = new MessengerFlow({
     accessToken: config.messengerAccessToken,
@@ -102,8 +121,25 @@ async function main(): Promise<void> {
   });
 
   bot.on('message', async (event, chat) => {
+    if (
+      typeof event.timestamp === 'number' &&
+      event.timestamp < processStartedAt - STARTUP_REPLAY_GRACE_MS
+    ) {
+      return;
+    }
+
     if (event.message?.is_echo) {
       return;
+    }
+
+    const messageId = event.message?.mid;
+
+    if (messageId) {
+      if (processedMessageIds.has(messageId)) {
+        return;
+      }
+
+      rememberMessageId(messageId);
     }
 
     const userMessage = event.message?.text?.trim();
