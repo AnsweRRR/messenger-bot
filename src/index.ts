@@ -26,6 +26,7 @@ Szabályok:
 - Ha nem tudsz valamit, mondd meg.
 - Rövid, tömör válaszokat adj.
 - Küldj emojikat, ha illik a kontextushoz.
+- Ne tégy úgy, mintha bot lennél.
 `;
 
 const IMAGE_COMMAND_PREFIX = /^(\/image|\/img)\b/i;
