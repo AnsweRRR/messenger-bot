@@ -6,6 +6,7 @@ import {
   describeImageFromUrl,
   generateBotReply,
   generateImageFromPrompt,
+  uploadImageToImgbb,
 } from './llm.js';
 
 type ConversationMessage = {
@@ -101,6 +102,10 @@ async function main(): Promise<void> {
   });
 
   bot.on('message', async (event, chat) => {
+    if (event.message?.is_echo) {
+      return;
+    }
+
     const userMessage = event.message?.text?.trim();
     const imageUrl = getFirstImageAttachmentUrl(event);
 
@@ -111,6 +116,12 @@ async function main(): Promise<void> {
 
     try {
       const userId = event.sender.id;
+
+      if (userMessage && /^\/clear\b/i.test(userMessage)) {
+        conversations.delete(userId);
+        await chat.say('Toroltem a beszelgetest. Kezdhetjuk ujra :)');
+        return;
+      }
 
       if (!conversations.has(userId)) {
         conversations.set(userId, []);
@@ -155,6 +166,7 @@ async function main(): Promise<void> {
         });
 
         const generatedImage = await generateImageFromPrompt(imagePrompt);
+        const imagePublicUrl = await uploadImageToImgbb(generatedImage.base64);
 
         history.push({
           role: 'assistant',
@@ -165,12 +177,11 @@ async function main(): Promise<void> {
           history.splice(0, history.length - 20);
         }
 
-        await chat.say('Keszitettem egy kepet neked.');
         await chat.say({
           attachment: {
             type: 'image',
             payload: {
-              url: generatedImage.dataUrl,
+              url: imagePublicUrl,
             },
           },
         });

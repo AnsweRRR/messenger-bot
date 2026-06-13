@@ -169,9 +169,38 @@ export const describeImageFromUrl = async (
   return answer.length > 0 ? answer : 'Sajnos most nem tudom leirni a kepet.';
 };
 
+export const uploadImageToImgbb = async (base64: string): Promise<string> => {
+  if (!config.imgbbApiKey) {
+    throw new Error('IMGBB_API_KEY is required for image uploads');
+  }
+
+  const body = new URLSearchParams();
+  body.set('key', config.imgbbApiKey);
+  body.set('image', base64);
+
+  const response = await fetch('https://api.imgbb.com/1/upload', {
+    method: 'POST',
+    body,
+  });
+
+  if (!response.ok) {
+    throw new Error(`imgbb upload failed: ${response.status} ${response.statusText}`);
+  }
+
+  const json = (await response.json()) as { data?: { url?: string }; success?: boolean };
+
+  const url = json?.data?.url;
+
+  if (!url) {
+    throw new Error('imgbb upload succeeded but returned no URL');
+  }
+
+  return url;
+};
+
 export const generateImageFromPrompt = async (
   prompt: string,
-): Promise<{ dataUrl: string; mediaType: string }> => {
+): Promise<{ base64: string; mediaType: string }> => {
   const imageModel = resolveImageModel(config.aiImageModel);
 
   const result = await experimental_generateImage({
@@ -179,12 +208,13 @@ export const generateImageFromPrompt = async (
     prompt,
   });
 
+  console.log(result);
+
   const image = result.image;
   const mediaType = image.mediaType || 'image/png';
-  const dataUrl = `data:${mediaType};base64,${image.base64}`;
 
   return {
-    dataUrl,
+    base64: image.base64,
     mediaType,
   };
 };

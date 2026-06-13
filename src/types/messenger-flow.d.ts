@@ -36,6 +36,7 @@ declare module 'messenger-flow' {
     };
     message?: {
       text?: string;
+      is_echo?: boolean;
       attachments?: MessageAttachment[];
     };
   }

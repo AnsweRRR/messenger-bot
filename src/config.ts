@@ -31,4 +31,5 @@ export const config = {
   anthropicApiKey: optionalSecret('ANTHROPIC_API_KEY'),
   aiModel: optionalEnv('AI_MODEL', 'google:gemini-2.5-flash'),
   aiImageModel: optionalEnv('AI_IMAGE_MODEL', 'google:imagen-4.0-generate-001'),
+  imgbbApiKey: optionalSecret('IMGBB_API_KEY'),
 };
