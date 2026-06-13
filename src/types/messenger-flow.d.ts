@@ -7,6 +7,9 @@ declare module 'messenger-flow' {
   }
 
   interface MessageEvent {
+    sender: {
+      id: string;
+    };
     message?: {
       text?: string;
     };
