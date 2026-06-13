@@ -1,14 +1,15 @@
 import 'dotenv/config';
 import MessengerFlow from 'messenger-flow';
 
-import { config } from './config';
+import { config } from './config.js';
+import { generateBotReply } from './llm.js';
 
-type MessagePart = {
-  role: 'user' | 'model';
-  parts: Array<{ text: string }>;
+type ConversationMessage = {
+  role: 'user' | 'assistant';
+  content: string;
 };
 
-const conversations = new Map<string, MessagePart[]>();
+const conversations = new Map<string, ConversationMessage[]>();
 
 const SYSTEM_PROMPT = `
 Te egy Messenger chatbot vagy.
@@ -24,17 +25,11 @@ Szabályok:
 `;
 
 async function main(): Promise<void> {
-  const { GoogleGenAI } = await import('@google/genai');
-
   const bot = new MessengerFlow({
     accessToken: config.messengerAccessToken,
     verifyToken: config.messengerVerifyToken,
     appSecret: config.messengerAppSecret,
     webhook: config.webhookPath,
-  });
-
-  const ai = new GoogleGenAI({
-    apiKey: config.googleApiKey,
   });
 
   bot.on('message', async (event, chat) => {
@@ -56,24 +51,14 @@ async function main(): Promise<void> {
 
       history.push({
         role: 'user',
-        parts: [{ text: userMessage }],
+        content: userMessage,
       });
 
-      const response = await ai.models.generateContent({
-        model: config.geminiModel,
-        config: {
-          systemInstruction: SYSTEM_PROMPT,
-        },
-        contents: history,
-      });
-
-      const answer =
-        response.text?.trim() ??
-        'Sajnos most nem tudok válaszolni.';
+      const answer = await generateBotReply(history, SYSTEM_PROMPT);
 
       history.push({
-        role: 'model',
-        parts: [{ text: answer }],
+        role: 'assistant',
+        content: answer,
       });
 
       // Utolsó 20 üzenet megtartása

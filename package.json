@@ -14,9 +14,12 @@
     "test": "npm run build"
   },
   "dependencies": {
-    "@google/genai": "^2.8.0",
-    "messenger-flow": "^1.0.5",
-    "dotenv": "^17.2.1"
+    "@ai-sdk/anthropic": "^2.0.0",
+    "@ai-sdk/google": "^2.0.0",
+    "@ai-sdk/openai": "^2.0.0",
+    "ai": "^5.0.0",
+    "dotenv": "^17.2.1",
+    "messenger-flow": "^1.0.5"
   },
   "devDependencies": {
     "@types/node": "^24.3.1",
