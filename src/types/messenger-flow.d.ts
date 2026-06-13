@@ -1,4 +1,28 @@
 declare module 'messenger-flow' {
+  interface MessageAttachment {
+    type: string;
+    payload?: {
+      url?: string;
+      [key: string]: unknown;
+    };
+  }
+
+  interface OutgoingAttachment {
+    type: 'image' | 'audio' | 'video' | 'file';
+    payload: {
+      url: string;
+      is_reusable?: boolean;
+    };
+  }
+
+  type OutgoingMessage =
+    | string
+    | {
+        text?: string;
+        attachment?: OutgoingAttachment;
+        quick_replies?: Array<Record<string, unknown>>;
+      };
+
   interface MessengerFlowOptions {
     accessToken: string;
     verifyToken: string;
@@ -12,11 +36,12 @@ declare module 'messenger-flow' {
     };
     message?: {
       text?: string;
+      attachments?: MessageAttachment[];
     };
   }
 
   interface Chat {
-    say(message: string): Promise<void> | void;
+    say(message: OutgoingMessage): Promise<void> | void;
   }
 
   class MessengerFlow {

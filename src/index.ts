@@ -2,7 +2,11 @@ import 'dotenv/config';
 import MessengerFlow from 'messenger-flow';
 
 import { config } from './config.js';
-import { generateBotReply } from './llm.js';
+import {
+  describeImageFromUrl,
+  generateBotReply,
+  generateImageFromPrompt,
+} from './llm.js';
 
 type ConversationMessage = {
   role: 'user' | 'assistant';
@@ -24,6 +28,69 @@ Szabályok:
 - Küldj emojikat, ha illik a kontextushoz.
 `;
 
+const IMAGE_COMMAND_PREFIX = /^(\/image|\/img)\b/i;
+const IMAGE_VERB_PATTERN =
+  /\b(rajzolj|rajzoljal|generalj|keszits|csinalj|alkoss|generate|create|draw|paint|render)\b/i;
+const IMAGE_OBJECT_PATTERN =
+  /\b(kep|kepet|keprol|image|picture|photo|illustration|illusztracio)\b/i;
+
+const IMAGE_ANALYSIS_FALLBACK_PROMPT =
+  'Mondd el roviden, mi lathato ezen a kepen, es mi lehet rajta a legfontosabb tartalom.';
+
+const normalizeForIntent = (text: string): string => {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+};
+
+const getFirstImageAttachmentUrl = (event: {
+  message?: {
+    attachments?: Array<{
+      type: string;
+      payload?: { url?: string };
+    }>;
+  };
+}): string | undefined => {
+  const attachments = event.message?.attachments;
+
+  if (!attachments || attachments.length === 0) {
+    return undefined;
+  }
+
+  const imageAttachment = attachments.find(
+    (attachment) => attachment.type === 'image' && typeof attachment.payload?.url === 'string',
+  );
+
+  return imageAttachment?.payload?.url;
+};
+
+const isImageGenerationRequest = (text: string): boolean => {
+  if (IMAGE_COMMAND_PREFIX.test(text)) {
+    return true;
+  }
+
+  const normalized = normalizeForIntent(text);
+
+  if (IMAGE_VERB_PATTERN.test(normalized) && IMAGE_OBJECT_PATTERN.test(normalized)) {
+    return true;
+  }
+
+  return /\b(ai\s+)?kep\s+generalas\b/i.test(normalized);
+};
+
+const normalizeImageGenerationPrompt = (text: string): string => {
+  const withoutSlashCommand = text.replace(/^\s*\/(image|img)\s*/i, '');
+  const normalized = normalizeForIntent(withoutSlashCommand)
+    .replace(/^\s*(rajzolj|rajzoljal|generalj|keszits|csinalj|alkoss)\s+/, '')
+    .replace(/^\s*(egy\s+)?(kepet|kepet\s+rol|kepet\s+errol|kepet\s+arrol|kepet)\s+/, '')
+    .replace(/^\s*(generate|create|draw|paint|render)\s+(an\s+)?(image|picture|photo)\s+(of\s+)?/i, '')
+    .trim();
+
+  return normalized.length > 0 ? normalized : normalizeForIntent(withoutSlashCommand);
+};
+
 async function main(): Promise<void> {
   const bot = new MessengerFlow({
     accessToken: config.messengerAccessToken,
@@ -34,9 +101,10 @@ async function main(): Promise<void> {
 
   bot.on('message', async (event, chat) => {
     const userMessage = event.message?.text?.trim();
+    const imageUrl = getFirstImageAttachmentUrl(event);
 
-    if (!userMessage) {
-      await chat.say('Csak szöveges üzeneteket tudok kezelni.');
+    if (!userMessage && !imageUrl) {
+      await chat.say('Most csak szoveges vagy kepes uzeneteket tudok kezelni.');
       return;
     }
 
@@ -48,6 +116,70 @@ async function main(): Promise<void> {
       }
 
       const history = conversations.get(userId)!;
+
+      if (imageUrl) {
+        const imagePrompt = userMessage || IMAGE_ANALYSIS_FALLBACK_PROMPT;
+
+        history.push({
+          role: 'user',
+          content: `[kep] ${imagePrompt}`,
+        });
+
+        const answer = await describeImageFromUrl(
+          history.slice(0, -1),
+          imageUrl,
+          SYSTEM_PROMPT,
+          imagePrompt,
+        );
+
+        history.push({
+          role: 'assistant',
+          content: answer,
+        });
+
+        if (history.length > 20) {
+          history.splice(0, history.length - 20);
+        }
+
+        await chat.say(answer);
+        return;
+      }
+
+      if (userMessage && isImageGenerationRequest(userMessage)) {
+        const imagePrompt = normalizeImageGenerationPrompt(userMessage);
+
+        history.push({
+          role: 'user',
+          content: userMessage,
+        });
+
+        const generatedImage = await generateImageFromPrompt(imagePrompt);
+
+        history.push({
+          role: 'assistant',
+          content: `Itt a kep, amit kertel: ${imagePrompt}`,
+        });
+
+        if (history.length > 20) {
+          history.splice(0, history.length - 20);
+        }
+
+        await chat.say('Keszitettem egy kepet neked.');
+        await chat.say({
+          attachment: {
+            type: 'image',
+            payload: {
+              url: generatedImage.dataUrl,
+            },
+          },
+        });
+        return;
+      }
+
+      if (!userMessage) {
+        await chat.say('Most csak szoveges vagy kepes uzeneteket tudok kezelni.');
+        return;
+      }
 
       history.push({
         role: 'user',
@@ -69,7 +201,7 @@ async function main(): Promise<void> {
       await chat.say(answer);
     } catch (error) {
       console.error('Failed to generate a response', error);
-      await chat.say(':(');
+      await chat.say('Nem tudom :(');
     }
   });
 
