@@ -1,0 +1,118 @@
+name: Deploy to Raspberry Pi
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: raspberry-pi-deploy
+  cancel-in-progress: true
+
+env:
+  APP_NAME: messenger-bot
+  APP_DIR: /home/${{ secrets.RASPBERRY_PI_USERNAME }}/messenger-bot
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build project
+        run: npm run build
+
+      - name: Start ssh-agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.RASPBERRY_PI_SSH_KEY }}
+
+      - name: Trust Raspberry Pi host key
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "${{ secrets.RASPBERRY_PI_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Sync files to Raspberry Pi
+        run: |
+          ssh "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}" "mkdir -p '${APP_DIR}'"
+
+          rsync -az --delete \
+            --exclude '.git/' \
+            --exclude '.github/' \
+            --exclude 'node_modules/' \
+            dist/ \
+            "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}:${APP_DIR}/dist/"
+
+          rsync -az \
+            package.json package-lock.json ecosystem.config.cjs \
+            "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}:${APP_DIR}/"
+
+      - name: Write runtime env file
+        run: |
+          {
+            printf 'PORT=%s\n' '3000'
+            printf 'WEBHOOK_PATH=%s\n' '/webhook'
+            printf 'MESSENGER_ACCESS_TOKEN=%s\n' "$MESSENGER_ACCESS_TOKEN"
+            printf 'MESSENGER_VERIFY_TOKEN=%s\n' "$MESSENGER_VERIFY_TOKEN"
+            printf 'MESSENGER_APP_SECRET=%s\n' "$MESSENGER_APP_SECRET"
+            printf 'AI_MODEL=%s\n' 'google:gemini-2.5-flash'
+            printf 'AI_IMAGE_MODEL=%s\n' 'google:imagen-4.0-generate-001'
+            printf 'GOOGLE_API_KEY=%s\n' "$GOOGLE_API_KEY"
+            printf 'OPENAI_API_KEY=%s\n' "$OPENAI_API_KEY"
+            printf 'ANTHROPIC_API_KEY=%s\n' "$ANTHROPIC_API_KEY"
+            printf 'IMGBB_API_KEY=%s\n' "$IMGBB_API_KEY"
+            printf 'CLOUDFLARE_TUNNEL_TOKEN=%s\n' "$CLOUDFLARE_TUNNEL_TOKEN"
+          } > .env
+
+        env:
+          MESSENGER_ACCESS_TOKEN: ${{ secrets.MESSENGER_ACCESS_TOKEN }}
+          MESSENGER_VERIFY_TOKEN: ${{ secrets.MESSENGER_VERIFY_TOKEN }}
+          MESSENGER_APP_SECRET: ${{ secrets.MESSENGER_APP_SECRET }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          IMGBB_API_KEY: ${{ secrets.IMGBB_API_KEY }}
+          CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+
+      - name: Sync runtime env file to Raspberry Pi
+        run: |
+          rsync -az \
+            .env \
+            "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}:${APP_DIR}/.env"
+
+      - name: Install production dependencies and restart PM2
+        run: |
+          ssh "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}" "
+            set -eu
+            cd '${APP_DIR}'
+            set -a
+            . ./.env
+            set +a
+            npm ci --omit=dev --ignore-scripts
+
+            if pm2 describe '${APP_NAME}' >/dev/null 2>&1; then
+              pm2 startOrReload ecosystem.config.cjs --update-env
+            else
+              pm2 start ecosystem.config.cjs
+            fi
+
+            if pm2 describe 'cloudflared-tunnel' >/dev/null 2>&1; then
+              pm2 restart 'cloudflared-tunnel' --update-env
+            else
+              pm2 start /bin/sh --name 'cloudflared-tunnel' -- -lc 'cloudflared tunnel --no-autoupdate run --token "$CLOUDFLARE_TUNNEL_TOKEN"'
+            fi
+
+            pm2 save
+          "
