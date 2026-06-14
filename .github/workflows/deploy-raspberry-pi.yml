@@ -61,20 +61,20 @@ jobs:
 
       - name: Write runtime env file
         run: |
-          {
+            {
             printf 'PORT=%s\n' '3000'
             printf 'WEBHOOK_PATH=%s\n' '/webhook'
-            printf 'MESSENGER_ACCESS_TOKEN=%s\n' "$MESSENGER_ACCESS_TOKEN"
-            printf 'MESSENGER_VERIFY_TOKEN=%s\n' "$MESSENGER_VERIFY_TOKEN"
-            printf 'MESSENGER_APP_SECRET=%s\n' "$MESSENGER_APP_SECRET"
+            printf "MESSENGER_ACCESS_TOKEN='%s'\n" "$MESSENGER_ACCESS_TOKEN"
+            printf "MESSENGER_VERIFY_TOKEN='%s'\n" "$MESSENGER_VERIFY_TOKEN"
+            printf "MESSENGER_APP_SECRET='%s'\n" "$MESSENGER_APP_SECRET"
             printf 'AI_MODEL=%s\n' 'google:gemini-2.5-flash'
             printf 'AI_IMAGE_MODEL=%s\n' 'google:imagen-4.0-generate-001'
-            printf 'GOOGLE_API_KEY=%s\n' "$GOOGLE_API_KEY"
-            printf 'OPENAI_API_KEY=%s\n' "$OPENAI_API_KEY"
-            printf 'ANTHROPIC_API_KEY=%s\n' "$ANTHROPIC_API_KEY"
-            printf 'IMGBB_API_KEY=%s\n' "$IMGBB_API_KEY"
-            printf 'CLOUDFLARE_TUNNEL_TOKEN=%s\n' "$CLOUDFLARE_TUNNEL_TOKEN"
-          } > .env
+            printf "GOOGLE_API_KEY='%s'\n" "$GOOGLE_API_KEY"
+            printf "OPENAI_API_KEY='%s'\n" "$OPENAI_API_KEY"
+            printf "ANTHROPIC_API_KEY='%s'\n" "$ANTHROPIC_API_KEY"
+            printf "IMGBB_API_KEY='%s'\n" "$IMGBB_API_KEY"
+            printf "CLOUDFLARE_TUNNEL_TOKEN='%s'\n" "$CLOUDFLARE_TUNNEL_TOKEN"
+            } > .env
 
         env:
           MESSENGER_ACCESS_TOKEN: ${{ secrets.MESSENGER_ACCESS_TOKEN }}
