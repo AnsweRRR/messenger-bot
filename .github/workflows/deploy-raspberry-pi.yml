@@ -61,7 +61,7 @@ jobs:
 
       - name: Write runtime env file
         run: |
-            {
+          {
             printf 'PORT=%s\n' '3000'
             printf 'WEBHOOK_PATH=%s\n' '/webhook'
             printf "MESSENGER_ACCESS_TOKEN='%s'\n" "$MESSENGER_ACCESS_TOKEN"
@@ -74,8 +74,7 @@ jobs:
             printf "ANTHROPIC_API_KEY='%s'\n" "$ANTHROPIC_API_KEY"
             printf "IMGBB_API_KEY='%s'\n" "$IMGBB_API_KEY"
             printf "CLOUDFLARE_TUNNEL_TOKEN='%s'\n" "$CLOUDFLARE_TUNNEL_TOKEN"
-            } > .env
-
+          } > .env
         env:
           MESSENGER_ACCESS_TOKEN: ${{ secrets.MESSENGER_ACCESS_TOKEN }}
           MESSENGER_VERIFY_TOKEN: ${{ secrets.MESSENGER_VERIFY_TOKEN }}
@@ -97,9 +96,7 @@ jobs:
           ssh "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}" "
             set -eu
             cd '${APP_DIR}'
-            set -a
-            . ./.env
-            set +a
+
             npm ci --omit=dev --ignore-scripts
 
             if pm2 describe '${APP_NAME}' >/dev/null 2>&1; then
@@ -108,11 +105,13 @@ jobs:
               pm2 start ecosystem.config.cjs
             fi
 
+            TOKEN=\$(grep CLOUDFLARE_TUNNEL_TOKEN '${APP_DIR}/.env' | cut -d= -f2- | tr -d \"'\")
+
             if pm2 describe 'cloudflared-tunnel' >/dev/null 2>&1; then
-              pm2 restart 'cloudflared-tunnel' --update-env
-            else
-              pm2 start /bin/sh --name 'cloudflared-tunnel' -- -lc 'cloudflared tunnel --no-autoupdate run --token "$CLOUDFLARE_TUNNEL_TOKEN"'
+              pm2 delete 'cloudflared-tunnel'
             fi
+
+            pm2 start /bin/sh --name 'cloudflared-tunnel' -- -lc \"cloudflared tunnel --no-autoupdate run --token \\\"\$TOKEN\\\"\"
 
             pm2 save
           "
