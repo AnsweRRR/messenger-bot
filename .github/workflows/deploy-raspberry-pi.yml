@@ -13,6 +13,8 @@ concurrency:
 env:
   APP_NAME: messenger-bot
   APP_DIR: /home/${{ secrets.RASPBERRY_PI_USERNAME }}/messenger-bot
+  AI_MODEL: ${{ vars.AI_MODEL }}
+  AI_IMAGE_MODEL: ${{ vars.AI_IMAGE_MODEL }}
 
 jobs:
   deploy:
@@ -67,8 +69,8 @@ jobs:
             printf "MESSENGER_ACCESS_TOKEN='%s'\n" "$MESSENGER_ACCESS_TOKEN"
             printf "MESSENGER_VERIFY_TOKEN='%s'\n" "$MESSENGER_VERIFY_TOKEN"
             printf "MESSENGER_APP_SECRET='%s'\n" "$MESSENGER_APP_SECRET"
-            printf 'AI_MODEL=%s\n' 'google:gemini-2.5-flash'
-            printf 'AI_IMAGE_MODEL=%s\n' 'google:imagen-4.0-generate-001'
+            printf 'AI_MODEL=%s\n' "$AI_MODEL"
+            printf 'AI_IMAGE_MODEL=%s\n' "$AI_IMAGE_MODEL"
             printf "GOOGLE_API_KEY='%s'\n" "$GOOGLE_API_KEY"
             printf "OPENAI_API_KEY='%s'\n" "$OPENAI_API_KEY"
             printf "ANTHROPIC_API_KEY='%s'\n" "$ANTHROPIC_API_KEY"
