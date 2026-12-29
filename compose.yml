@@ -1,0 +1,41 @@
+# The bot on the Raspberry Pi, behind a Cloudflare Tunnel. No port is published on the host.
+# The deploy workflow writes .env beside this file and loads the image; the Pi builds nothing.
+name: messenger-bot
+
+services:
+  bot:
+    image: messenger-bot:latest
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    mem_limit: 256m
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # Named one by one, so the bot does not get the tunnel's token.
+    environment:
+      PORT: "3000"
+      WEBHOOK_PATH: /webhook
+      MESSENGER_ACCESS_TOKEN: ${MESSENGER_ACCESS_TOKEN:?}
+      MESSENGER_VERIFY_TOKEN: ${MESSENGER_VERIFY_TOKEN:?}
+      MESSENGER_APP_SECRET: ${MESSENGER_APP_SECRET:?}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_IMAGE_MODEL: ${AI_IMAGE_MODEL:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      IMGBB_API_KEY: ${IMGBB_API_KEY:-}
+    # Without the verify token the webhook answers 403: the server is up.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/webhook').then(r => process.exit(r.status === 403 ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+
+  # Public hostname in the Cloudflare dashboard: type HTTP, URL bot:3000.
+  tunnel:
+    image: cloudflare/cloudflared:2026.9.1
+    command: ["tunnel", "--no-autoupdate", "run"]
+    restart: unless-stopped
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?}
+    depends_on: [bot]

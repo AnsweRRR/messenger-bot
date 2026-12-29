@@ -1,118 +1,92 @@
 name: Deploy to Raspberry Pi
 
+# Builds the arm64 image here and streams it to the Pi over Tailscale; nothing goes to a registry,
+# and the Pi has no SSH port open to the internet. README.md lists the secrets.
 on:
   push:
     branches:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: raspberry-pi-deploy
-  cancel-in-progress: true
-
-env:
-  APP_NAME: messenger-bot
-  APP_DIR: /home/${{ secrets.RASPBERRY_PI_USERNAME }}/messenger-bot
-  AI_MODEL: ${{ vars.AI_MODEL }}
-  AI_IMAGE_MODEL: ${{ vars.AI_IMAGE_MODEL }}
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image
+        run: docker buildx build --platform linux/arm64 --tag messenger-bot:latest --output type=docker,dest=image.tar .
+
+      # A temporary node, tagged tag:ci; the tailnet policy lets that tag reach only the Pi's SSH.
+      - name: Join the tailnet
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
-          node-version: 20
-          cache: npm
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build project
-        run: npm run build
-
-      - name: Start ssh-agent
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.RASPBERRY_PI_SSH_KEY }}
-
-      - name: Trust Raspberry Pi host key
+      - name: Configure SSH to the Pi
+        env:
+          PI_HOST: ${{ secrets.RASPBERRY_PI_HOST }}
+          PI_USER: ${{ secrets.RASPBERRY_PI_USERNAME }}
+          PI_KEY: ${{ secrets.RASPBERRY_PI_SSH_KEY }}
+          PI_KNOWN_HOSTS: ${{ secrets.RASPBERRY_PI_KNOWN_HOSTS }}
         run: |
-          mkdir -p ~/.ssh
-          ssh-keyscan -H "${{ secrets.RASPBERRY_PI_HOST }}" >> ~/.ssh/known_hosts
+          install -m 700 -d ~/.ssh
+          umask 077
+          printf '%s\n' "$PI_KEY" > ~/.ssh/pi
+          printf '%s\n' "$PI_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CONFIG
+          Host pi
+            HostName $PI_HOST
+            User $PI_USER
+            IdentityFile ~/.ssh/pi
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 15
+            ConnectionAttempts 6
+            ServerAliveInterval 30
+          CONFIG
 
-      - name: Sync files to Raspberry Pi
-        run: |
-          ssh "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}" "mkdir -p '${APP_DIR}'"
-
-          rsync -az --delete \
-            --exclude '.git/' \
-            --exclude '.github/' \
-            --exclude 'node_modules/' \
-            dist/ \
-            "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}:${APP_DIR}/dist/"
-
-          rsync -az \
-            package.json package-lock.json ecosystem.config.cjs \
-            "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}:${APP_DIR}/"
-
-      - name: Write runtime env file
-        run: |
-          {
-            printf 'PORT=%s\n' '3000'
-            printf 'WEBHOOK_PATH=%s\n' '/webhook'
-            printf "MESSENGER_ACCESS_TOKEN='%s'\n" "$MESSENGER_ACCESS_TOKEN"
-            printf "MESSENGER_VERIFY_TOKEN='%s'\n" "$MESSENGER_VERIFY_TOKEN"
-            printf "MESSENGER_APP_SECRET='%s'\n" "$MESSENGER_APP_SECRET"
-            printf 'AI_MODEL=%s\n' "$AI_MODEL"
-            printf 'AI_IMAGE_MODEL=%s\n' "$AI_IMAGE_MODEL"
-            printf "GOOGLE_API_KEY='%s'\n" "$GOOGLE_API_KEY"
-            printf "OPENAI_API_KEY='%s'\n" "$OPENAI_API_KEY"
-            printf "ANTHROPIC_API_KEY='%s'\n" "$ANTHROPIC_API_KEY"
-            printf "IMGBB_API_KEY='%s'\n" "$IMGBB_API_KEY"
-            printf "CLOUDFLARE_TUNNEL_TOKEN='%s'\n" "$CLOUDFLARE_TUNNEL_TOKEN"
-          } > .env
+      # Single quotes make Compose take the values literally (no $ interpolation).
+      - name: Write the env file
         env:
           MESSENGER_ACCESS_TOKEN: ${{ secrets.MESSENGER_ACCESS_TOKEN }}
           MESSENGER_VERIFY_TOKEN: ${{ secrets.MESSENGER_VERIFY_TOKEN }}
           MESSENGER_APP_SECRET: ${{ secrets.MESSENGER_APP_SECRET }}
+          AI_MODEL: ${{ vars.AI_MODEL }}
+          AI_IMAGE_MODEL: ${{ vars.AI_IMAGE_MODEL }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           IMGBB_API_KEY: ${{ secrets.IMGBB_API_KEY }}
           CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
-
-      - name: Sync runtime env file to Raspberry Pi
         run: |
-          rsync -az \
-            .env \
-            "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}:${APP_DIR}/.env"
+          umask 077
+          for name in MESSENGER_ACCESS_TOKEN MESSENGER_VERIFY_TOKEN MESSENGER_APP_SECRET AI_MODEL AI_IMAGE_MODEL \
+            GOOGLE_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY IMGBB_API_KEY CLOUDFLARE_TUNNEL_TOKEN; do
+            printf "%s='%s'\n" "$name" "${!name}"
+          done > "$RUNNER_TEMP/bot.env"
 
-      - name: Install production dependencies and restart PM2
+      - name: Send and start
         run: |
-          ssh "${{ secrets.RASPBERRY_PI_USERNAME }}@${{ secrets.RASPBERRY_PI_HOST }}" "
-            set -eu
-            cd '${APP_DIR}'
+          set -euo pipefail
+          gzip -1 < image.tar | ssh pi 'gunzip | docker load'
+          ssh pi 'mkdir -p messenger-bot'
+          scp -q compose.yml pi:messenger-bot/
+          ssh pi 'umask 077 && cat > messenger-bot/.env' < "$RUNNER_TEMP/bot.env"
+          ssh pi 'cd messenger-bot && docker compose up -d --remove-orphans --wait --wait-timeout 120 && docker image prune -f > /dev/null && docker compose ps'
 
-            npm ci --omit=dev --ignore-scripts
-
-            if pm2 describe '${APP_NAME}' >/dev/null 2>&1; then
-              pm2 delete '${APP_NAME}'
-            fi
-            pm2 start ecosystem.config.cjs
-
-            TOKEN=\$(grep CLOUDFLARE_TUNNEL_TOKEN '${APP_DIR}/.env' | cut -d= -f2- | tr -d \"'\")
-
-            if pm2 describe 'cloudflared-tunnel' >/dev/null 2>&1; then
-              pm2 delete 'cloudflared-tunnel'
-            fi
-
-            pm2 start /bin/sh --name 'cloudflared-tunnel' -- -lc \"cloudflared tunnel --no-autoupdate run --token \\\"\$TOKEN\\\"\"
-
-            pm2 save
-          "
+      - name: Remove the credentials
+        if: always()
+        run: rm -f ~/.ssh/pi "$RUNNER_TEMP/bot.env"

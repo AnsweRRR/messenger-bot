@@ -8,6 +8,7 @@ import {
   generateImageFromPrompt,
   uploadImageToImgbb,
 } from './llm.js';
+import { createSignedServer } from './server.js';
 
 type ConversationMessage = {
   role: 'user' | 'assistant';
@@ -254,9 +255,9 @@ async function main(): Promise<void> {
     }
   });
 
-  bot.start(config.port);
-
-  console.log(`Messenger bot listening on port ${config.port}`);
+  createSignedServer(bot._app, config.messengerAppSecret).listen(config.port, () => {
+    console.log(`Messenger bot listening on port ${config.port}`);
+  });
 }
 
 void main().catch((error) => {

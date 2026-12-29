@@ -13,8 +13,9 @@ Main capabilities:
 - Image understanding from Messenger image attachments.
 - Image generation using supported image models.
 - Generated image upload through imgbb so Messenger can send it back as an image attachment.
+- Only webhook events signed by Meta (`X-Hub-Signature-256`) are accepted.
 - Duplicate and startup replay protection for Messenger webhook events.
-- Raspberry Pi deployment workflow with PM2 and Cloudflare Tunnel support.
+- Raspberry Pi deployment as a container, behind a Cloudflare Tunnel.
 
 ## Tech Stack
 
@@ -25,8 +26,8 @@ Main capabilities:
 - Google Generative AI, OpenAI, and Anthropic model providers
 - imgbb for hosting generated images
 - dotenv for local environment variables
-- PM2 for production process management
-- GitHub Actions for Raspberry Pi deployment
+- Docker Compose on the Raspberry Pi
+- GitHub Actions and Tailscale for deployment
 - Cloudflare Tunnel for exposing the Raspberry Pi webhook publicly
 
 ## Project Structure
@@ -35,6 +36,7 @@ Main capabilities:
 src/
   config.ts              Environment variable loading and validation
   index.ts               Messenger bot entry point and message handling
+  server.ts              HTTP server that checks Meta's signature
   llm.ts                 AI provider, text, vision, image generation, and upload logic
   types/                 Local TypeScript declarations
 
@@ -42,7 +44,8 @@ src/
   deploy-raspberry-pi.yml  Production deployment workflow
 
 example.env              Example environment configuration
-ecosystem.config.cjs     PM2 process configuration
+Dockerfile               Production image
+compose.yml              The bot and its Cloudflare Tunnel on the Pi
 ```
 
 ## Requirements
@@ -88,7 +91,7 @@ Environment variables are loaded from `.env`.
 | `OPENAI_API_KEY` | Depends | Required when using `openai:` models. |
 | `ANTHROPIC_API_KEY` | Depends | Required when using `anthropic:` text models. |
 | `IMGBB_API_KEY` | For image generation | Required to upload generated images before sending them through Messenger. |
-| `CLOUDFLARE_TUNNEL_TOKEN` | For Pi deployment | Token used by the deployment workflow to run a Cloudflare Tunnel with PM2. |
+| `CLOUDFLARE_TUNNEL_TOKEN` | For Pi deployment | Token of the Cloudflare Tunnel that runs beside the bot. |
 
 Model values use this format:
 
@@ -180,31 +183,31 @@ Conversation history is stored in memory and keeps the latest 20 messages per us
 
 The repository includes a GitHub Actions workflow at `.github/workflows/deploy-raspberry-pi.yml`.
 
-On every push to `main`, or when manually triggered, the workflow:
+On every push to `main`, or when started by hand, the workflow:
 
-1. Installs dependencies.
-2. Builds the TypeScript project.
-3. Copies `dist`, `package.json`, `package-lock.json`, and `ecosystem.config.cjs` to the Raspberry Pi.
-4. Writes a production `.env` file from GitHub Actions secrets.
-5. Installs production dependencies on the Pi.
-6. Starts or reloads the bot with PM2.
-7. Starts a `cloudflared-tunnel` PM2 process using `CLOUDFLARE_TUNNEL_TOKEN`.
+1. Builds the arm64 image from the `Dockerfile`.
+2. Joins the tailnet as a temporary node tagged `tag:ci`.
+3. Streams the image to the Pi over SSH; nothing goes to a registry.
+4. Copies `compose.yml` and writes `.env` to `~/messenger-bot` on the Pi.
+5. Starts the bot and its Cloudflare Tunnel with Docker Compose, and waits until the bot is healthy.
+
+The Pi needs Docker with the Compose plugin and Tailscale. It publishes no port for the bot.
 
 Required GitHub repository secrets:
 
-- `RASPBERRY_PI_HOST`
-- `RASPBERRY_PI_USERNAME`
-- `RASPBERRY_PI_SSH_KEY`
-- `MESSENGER_ACCESS_TOKEN`
-- `MESSENGER_VERIFY_TOKEN`
-- `MESSENGER_APP_SECRET`
-- `GOOGLE_API_KEY`
-- `OPENAI_API_KEY`
-- `ANTHROPIC_API_KEY`
-- `IMGBB_API_KEY`
-- `CLOUDFLARE_TUNNEL_TOKEN`
+| Secret | What |
+| --- | --- |
+| `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET` | Tailscale OAuth client with the writable `auth_keys` scope and the tag `tag:ci` |
+| `RASPBERRY_PI_HOST` | The Pi's Tailscale address |
+| `RASPBERRY_PI_USERNAME` | The user to log in as |
+| `RASPBERRY_PI_SSH_KEY` | A private key used only by this workflow |
+| `RASPBERRY_PI_KNOWN_HOSTS` | The Pi's `known_hosts` line, so any other machine is refused |
+| `MESSENGER_ACCESS_TOKEN`, `MESSENGER_VERIFY_TOKEN`, `MESSENGER_APP_SECRET` | See Configuration |
+| `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | The ones the chosen models need |
+| `IMGBB_API_KEY` | For image generation |
+| `CLOUDFLARE_TUNNEL_TOKEN` | The tunnel's token; its public hostname is type `HTTP`, URL `bot:3000` |
 
-The production process is configured in `ecosystem.config.cjs` as `messenger-bot`.
+The models are the repository variables `AI_MODEL` and `AI_IMAGE_MODEL`.
 
 ## Notes
 

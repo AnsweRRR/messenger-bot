@@ -1,4 +1,6 @@
 declare module 'messenger-flow' {
+  import type { RequestListener } from 'node:http';
+
   interface MessageAttachment {
     type: string;
     payload?: {
@@ -50,7 +52,8 @@ declare module 'messenger-flow' {
   class MessengerFlow {
     constructor(options: MessengerFlowOptions);
     on(eventName: string, handler: (event: MessageEvent, chat: Chat) => void | Promise<void>): void;
-    start(port: number): void | Promise<void>;
+    /** The library's Express app; createSignedServer stands in front of it instead of start(). */
+    readonly _app: RequestListener;
   }
 
   export = MessengerFlow;
